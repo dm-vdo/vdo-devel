@@ -702,6 +702,16 @@ static bool auditVDO(void)
     return false;
   }
 
+  if ((slabSummaryEntries == NULL) && (lbnCount != 0)) {
+    // A zero zone count means the slab summary was never populated by a
+    // real load, which is normal for a volume that was never resumed by
+    // the kernel driver. But if there are mapped logical blocks, a slab
+    // summary should have existed at some point, so this is inconsistent.
+    warnx("Zero zone count but %llu logical blocks mapped",
+          (unsigned long long) lbnCount);
+    return false;
+  }
+
   // Audit stored versus counted mapped logical blocks.
   block_count_t savedLBNCount
     = vdo->states.recovery_journal.logical_blocks_used;
@@ -712,6 +722,19 @@ static bool auditVDO(void)
     warnx("Logical block count mismatch! Expected %llu, got %llu",
           (unsigned long long) savedLBNCount,
           (unsigned long long) lbnCount);
+  }
+
+  if (slabSummaryEntries == NULL) {
+    // A zero zone count means the slab summary was never populated by a
+    // real load, which is normal for a volume that was never resumed by
+    // the kernel driver.
+    //
+    // FIXME: a zero LBN count doesn't rule out inconsistency, since block
+    // map tree nodes can hold physical blocks allocated from past activity
+    // even with no logical blocks currently mapped. We aren't checking
+    // reference counts in this case, so that kind of inconsistency would
+    // go undetected.
+    return lbnCount == savedLBNCount;
   }
 
   // Now confirm the stored references of all physical blocks.
