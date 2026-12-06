@@ -702,6 +702,16 @@ static bool auditVDO(void)
     return false;
   }
 
+  if ((slabSummaryEntries == NULL) && (lbnCount != 0)) {
+    // A zero zone count means the slab summary was never populated by a
+    // real load, which is normal for a volume that was never resumed by
+    // the kernel driver. But if there are mapped logical blocks, a slab
+    // summary should have existed at some point, so this is inconsistent.
+    warnx("Zero zone count but %llu logical blocks mapped",
+          (unsigned long long) lbnCount);
+    return false;
+  }
+
   // Audit stored versus counted mapped logical blocks.
   block_count_t savedLBNCount
     = vdo->states.recovery_journal.logical_blocks_used;
@@ -712,6 +722,19 @@ static bool auditVDO(void)
     warnx("Logical block count mismatch! Expected %llu, got %llu",
           (unsigned long long) savedLBNCount,
           (unsigned long long) lbnCount);
+  }
+
+  if (slabSummaryEntries == NULL) {
+    // A zero zone count means the slab summary was never populated by a
+    // real load, which is normal for a volume that was never resumed by
+    // the kernel driver.
+    //
+    // FIXME: a zero LBN count doesn't rule out inconsistency, since block
+    // map tree nodes can hold physical blocks allocated from past activity
+    // even with no logical blocks currently mapped. We aren't checking
+    // reference counts in this case, so that kind of inconsistency would
+    // go undetected.
+    return lbnCount == savedLBNCount;
   }
 
   // Now confirm the stored references of all physical blocks.
@@ -750,9 +773,7 @@ int main(int argc, char *argv[])
   struct slab_depot_state_2_0 depot = vdo->states.slab_depot;
   physical_block_number_t slabOrigin = depot.first_block;
   slabDataBlocks = depot.slab_config.data_blocks;
-  slab_count_t slabCount = vdo_compute_slab_count(depot.first_block,
-                                                  depot.last_block,
-                                                  vdo->slabSizeShift);
+  slab_count_t slabCount = vdo->slabCount;
   for (slab_count_t i = 0; i < slabCount; i++) {
     SlabAudit *audit = &slabs[i];
     audit->slabNumber = i;
